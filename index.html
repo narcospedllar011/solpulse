@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SolPulse: Solana DEX Regime &amp; Liquidity Backtester</title>
+  <meta name="description" content="Backtest Solana trading strategies against real CoinGecko OHLCV history, GeckoTerminal DEX pool liquidity, and live binary-decoded Solana Mainnet vault reserves.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23171b26'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='%23eef2ff' font-family='monospace' font-size='14' font-weight='700'%3ESP%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar__inner">
+      <a class="brand" href="./index.html" aria-label="SolPulse home">
+        <span class="brand__mark" aria-hidden="true">SP</span>
+        <span class="brand__name">SolPulse</span>
+        <span class="brand__sub">Solana regime and liquidity backtester</span>
+      </a>
+      <div class="topbar__right">
+        <div class="rpc-status" id="rpc-status" role="status" aria-live="polite" data-state="loading">
+          <span class="rpc-status__dot" aria-hidden="true"></span>
+          <span id="rpc-slot-label">Solana Mainnet connecting…</span>
+        </div>
+        <button class="key key--quiet" type="button" id="toggle-api-btn" aria-expanded="false" aria-controls="api-drawer">
+          API settings
+        </button>
+        <a class="cg-badge" href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="1.8"/>
+            <circle cx="9.5" cy="10" r="1.5" fill="currentColor"/>
+            <path d="M8 15c1.5 1.5 5.5 1.5 8-1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Data powered by CoinGecko</span>
+        </a>
+      </div>
+    </div>
+    <section class="api-drawer" id="api-drawer" hidden aria-label="API endpoint settings">
+      <div class="container api-drawer__inner">
+        <div class="field">
+          <label class="field__label" for="cg-api-key">Optional CoinGecko API key (Analyst or Demo)</label>
+          <input class="field__input field__input--mono" id="cg-api-key" name="cgApiKey" type="password" autocomplete="off" placeholder="CG-xxxxxxxxxxxxxxxxxxxxxxxx">
+          <p class="field__help" id="cg-api-help">Stored in session memory only. Leave blank to use zero-key CoinGecko public and Onchain endpoints.</p>
+        </div>
+        <div class="field">
+          <label class="field__label" for="solana-rpc-url">Solana Mainnet RPC endpoint</label>
+          <input class="field__input field__input--mono" id="solana-rpc-url" name="solanaRpcUrl" type="url" autocomplete="url" value="https://solana-rpc.publicnode.com">
+          <p class="field__help" id="rpc-url-help">Used for live SPL mint verification, binary DEX vault decoding, and priority fee telemetry.</p>
+        </div>
+        <div class="field">
+          <span class="field__label">Apply configuration</span>
+          <button class="key" type="button" id="save-api-btn">Save and refresh</button>
+          <p class="field__help" id="api-save-status" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+  </header>
+
+  <main class="container workbench" id="workbench-root">
+    <!-- Control Deck -->
+    <section class="control-deck" aria-label="Backtest and execution parameters">
+      <div class="control-row">
+        <div>
+          <h1>Test Solana DEX strategies with real vault slippage</h1>
+          <p class="lead">Signals close on bar t and execute at bar t+1 open net of pool fee, on-chain vault depth impact, and Solana priority gas.</p>
+        </div>
+        <div class="key-tray" role="group" aria-label="Solana asset presets" id="preset-tray">
+          <button class="key" type="button" data-preset="JUP" aria-pressed="true">JUP</button>
+          <button class="key" type="button" data-preset="SOL" aria-pressed="false">SOL</button>
+          <button class="key" type="button" data-preset="RAY" aria-pressed="false">RAY</button>
+          <button class="key" type="button" data-preset="JITOSOL" aria-pressed="false">JitoSOL</button>
+          <button class="key" type="button" data-preset="BONK" aria-pressed="false">BONK</button>
+        </div>
+      </div>
+
+      <form class="control-grid" id="backtest-form" novalidate>
+        <div class="field">
+          <label class="field__label" for="mint-input">Solana SPL mint address</label>
+          <input class="field__input field__input--mono" id="mint-input" name="mint" type="text" autocomplete="off" value="JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" aria-required="true" required>
+          <p class="field__help" id="mint-help">Paste any Solana token mint or pick a preset above.</p>
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="strategy-select">Strategy ruleset</label>
+          <select class="field__select" id="strategy-select" name="strategy">
+            <option value="regime_hybrid" selected>Regime-Adaptive Hybrid (Trend + Reversion + Cash Gate)</option>
+            <option value="ema_cross">EMA Momentum Crossover (12 / 26)</option>
+            <option value="bollinger_rev">Bollinger Mean Reversion (20, 2.0 sigma)</option>
+            <option value="donchian_breakout">Donchian Channel Breakout (20-bar)</option>
+          </select>
+          <p class="field__help">Zero lookahead: fills on next candle open.</p>
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="capital-input">Order capital (USD)</label>
+          <input class="field__input num" id="capital-input" name="capital" type="number" inputmode="decimal" min="50" max="5000000" step="50" value="10000" aria-required="true" required>
+          <p class="field__help" id="capital-help">Drives real vault slippage bps.</p>
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="horizon-select">Lookback window</label>
+          <select class="field__select" id="horizon-select" name="days">
+            <option value="14">14 days (4h bars)</option>
+            <option value="30" selected>30 days (4h bars)</option>
+            <option value="90">90 days (daily/4h)</option>
+          </select>
+          <p class="field__help" id="candle-source-label">CoinGecko + Onchain OHLCV</p>
+        </div>
+
+        <div class="field">
+          <span class="field__label">Stress regime gate</span>
+          <label class="checkbox-row" for="regime-filter-toggle">
+            <input type="checkbox" id="regime-filter-toggle" name="regimeFilter" checked>
+            <span>Block entries in high-vol chop</span>
+          </label>
+          <p class="field__help">Holds USDC when efficiency &lt; 0.28 and vol spikes.</p>
+        </div>
+
+        <div class="field">
+          <span class="field__label">Run simulation</span>
+          <button class="key key--primary" type="submit" id="run-btn">Run backtest</button>
+          <p class="field__help" id="run-timing-label" aria-live="polite">Ready</p>
+        </div>
+      </form>
+    </section>
+
+    <!-- Error / Empty Banner -->
+    <div class="state-banner state-banner--error" id="error-banner" role="alert" hidden>
+      <div>
+        <strong id="error-title">Market feed unavailable.</strong>
+        <p id="error-detail">Check network connectivity or try refreshing the pool feed.</p>
+      </div>
+      <button class="key" type="button" id="retry-btn">Retry live fetch</button>
+    </div>
+
+    <!-- Headline Quantitative Stat Strip -->
+    <section class="metric-strip" aria-label="Headline backtest and friction metrics" id="metric-strip">
+      <div class="metric-cell">
+        <div class="metric-cell__label">Net return (after slippage)</div>
+        <div class="metric-cell__value" id="m-net-return">+0.00%</div>
+        <div class="metric-cell__sub" id="m-net-equity">$10,000 final equity</div>
+      </div>
+      <div class="metric-cell">
+        <div class="metric-cell__label">Gross pre-friction return</div>
+        <div class="metric-cell__value" id="m-gross-return">+0.00%</div>
+        <div class="metric-cell__sub" id="m-buy-hold">vs. +0.00% buy and hold</div>
+      </div>
+      <div class="metric-cell">
+        <div class="metric-cell__label">Annualized Sharpe</div>
+        <div class="metric-cell__value" id="m-sharpe">0.00</div>
+        <div class="metric-cell__sub" id="m-sortino">Sortino 0.00</div>
+      </div>
+      <div class="metric-cell">
+        <div class="metric-cell__label">Max drawdown</div>
+        <div class="metric-cell__value" id="m-max-dd">0.00%</div>
+        <div class="metric-cell__sub" id="m-exposure">0% bars in position</div>
+      </div>
+      <div class="metric-cell">
+        <div class="metric-cell__label">DEX slippage and fee drag</div>
+        <div class="metric-cell__value" id="m-friction-usd">$0.00</div>
+        <div class="metric-cell__sub" id="m-friction-bps">0.0 bps per swap</div>
+      </div>
+      <div class="metric-cell">
+        <div class="metric-cell__label">Current market regime</div>
+        <div class="metric-cell__value" id="m-regime">Loading…</div>
+        <div class="metric-cell__sub" id="m-vol-eff">Realized vol pending</div>
+      </div>
+    </section>
+
+    <!-- Main Workbench Stage: Left = Equity/Drawdown & Slippage Charts, Right = Solana On-Chain Vault & Position Sizer -->
+    <div class="stage-grid">
+      <section class="cut-panel chart-card chart-stage" aria-labelledby="equity-chart-heading">
+        <div class="panel-head">
+          <h2 id="equity-chart-heading">Net vs. gross equity curve and underwater drawdown</h2>
+          <span class="panel-head__meta" id="chart-meta-label">Loading live CoinGecko candles…</span>
+        </div>
+
+        <div class="legend-row" aria-label="Chart series legend">
+          <span class="legend-item"><span class="swatch swatch--net" aria-hidden="true"></span>Net strategy equity (after DEX slippage + fees)</span>
+          <span class="legend-item"><span class="swatch swatch--gross" aria-hidden="true"></span>Gross pre-friction model</span>
+          <span class="legend-item"><span class="swatch swatch--hold" aria-hidden="true"></span>Buy and hold benchmark</span>
+          <span class="legend-item"><span class="swatch swatch--dd" aria-hidden="true"></span>Underwater drawdown (%)</span>
+        </div>
+
+        <div class="svg-wrap" id="equity-svg-wrap">
+          <svg id="equity-svg" viewBox="0 0 820 340" role="img" aria-label="Strategy equity curve comparing net equity, gross pre-friction equity, buy and hold benchmark, and underwater drawdown percentage">
+            <rect x="0" y="0" width="820" height="340" fill="none"/>
+          </svg>
+        </div>
+
+        <div class="regime-bar-wrap">
+          <div class="panel-head">
+            <h3>Historical regime distribution across lookback window</h3>
+            <span class="panel-head__meta" id="regime-summary-meta">4 volatility and efficiency states</span>
+          </div>
+          <div class="regime-stack" id="regime-stack" role="img" aria-label="Stacked horizontal bar of time spent in each market regime">
+            <div class="regime-seg--trend" style="flex: 25"></div>
+            <div class="regime-seg--breakout" style="flex: 25"></div>
+            <div class="regime-seg--range" style="flex: 25"></div>
+            <div class="regime-seg--chop" style="flex: 25"></div>
+          </div>
+          <div class="regime-labels" id="regime-labels">
+            <span>Calm Trend: 0%</span>
+            <span>Volatile Breakout: 0%</span>
+            <span>Mean-Reverting Range: 0%</span>
+            <span>High-Vol Chop: 0%</span>
+          </div>
+        </div>
+
+        <div class="regime-bar-wrap">
+          <div class="panel-head">
+            <h3>DEX order-size slippage curve on selected Solana pool</h3>
+            <span class="panel-head__meta" id="slippage-curve-meta">One-way swap cost (pool LP fee + vault price impact)</span>
+          </div>
+          <div class="svg-wrap">
+            <svg id="slippage-svg" viewBox="0 0 820 155" role="img" aria-label="Horizontal comparison of one-way swap price impact and LP fee in basis points across order sizes from $1,000 to $250,000">
+              <rect x="0" y="0" width="820" height="155" fill="none"/>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Rail: Live Solana Mainnet On-Chain Pool Vault Decoder + Wallet Sizer -->
+      <div class="rail-stack">
+        <section class="cut-panel chart-card" aria-labelledby="vault-heading">
+          <div class="panel-head">
+            <h2 id="vault-heading">On-chain Solana pool and mint telemetry</h2>
+            <span class="panel-head__meta" id="vault-verify-badge">Verifying via RPC…</span>
+          </div>
+          <dl class="dl-ledger" id="onchain-ledger">
+            <div class="dl-row"><dt>Selected DEX venue</dt><dd id="oc-venue">Loading</dd></div>
+            <div class="dl-row"><dt>Pool account address</dt><dd id="oc-pool-addr">Loading</dd></div>
+            <div class="dl-row"><dt>Owner Solana program</dt><dd id="oc-program">Loading</dd></div>
+            <div class="dl-row"><dt>Decoded base vault reserve</dt><dd id="oc-vault-base">Loading</dd></div>
+            <div class="dl-row"><dt>Decoded quote vault reserve</dt><dd id="oc-vault-quote">Loading</dd></div>
+            <div class="dl-row"><dt>Verified on-chain vault TVL</dt><dd id="oc-vault-tvl">Loading</dd></div>
+            <div class="dl-row"><dt>SPL mint supply &amp; decimals</dt><dd id="oc-mint-supply">Loading</dd></div>
+            <div class="dl-row"><dt>Mint &amp; freeze authorities</dt><dd id="oc-authorities">Loading</dd></div>
+            <div class="dl-row"><dt>Pool priority fee (p75 CU)</dt><dd id="oc-prio-fee">Loading</dd></div>
+            <div class="dl-row"><dt>One-way execution impact</dt><dd id="oc-oneway-impact">Loading</dd></div>
+          </dl>
+        </section>
+
+        <section class="cut-panel chart-card" aria-labelledby="wallet-heading">
+          <div class="panel-head">
+            <h2 id="wallet-heading">Solana wallet position sizer and paper swap</h2>
+            <span class="panel-head__meta" id="wallet-mode-meta">Client-side Ed25519 ATA read</span>
+          </div>
+          <form id="wallet-form" novalidate>
+            <div class="field">
+              <label class="field__label" for="wallet-input">Solana Mainnet wallet address (or connect browser wallet)</label>
+              <div class="wallet-row">
+                <input class="field__input field__input--mono" id="wallet-input" name="wallet" type="text" autocomplete="off" placeholder="9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM">
+                <button class="key" type="submit" id="inspect-wallet-btn">Size wallet</button>
+                <button class="key key--quiet" type="button" id="connect-wallet-btn">Connect</button>
+              </div>
+              <p class="field__help" id="wallet-help">Derives SPL Associated Token Accounts in browser and sizes risk-capped allocation.</p>
+            </div>
+          </form>
+          <dl class="dl-ledger" id="wallet-ledger">
+            <div class="dl-row"><dt>Wallet SOL balance</dt><dd id="w-sol">Enter or sample a wallet</dd></div>
+            <div class="dl-row"><dt>Wallet USDC balance (ATA)</dt><dd id="w-usdc">Pending</dd></div>
+            <div class="dl-row"><dt>Target token balance (ATA)</dt><dd id="w-token">Pending</dd></div>
+            <div class="dl-row"><dt>Vol-targeted position cap (2% risk)</dt><dd id="w-rec-size">Pending</dd></div>
+            <div class="dl-row"><dt>Simulated paper fill price</dt><dd id="w-sim-fill">Pending</dd></div>
+          </dl>
+          <div class="graphite-actions">
+            <button class="key" type="button" id="sample-whale-btn">Load live Solana treasury sample</button>
+            <button class="key key--quiet" type="button" id="apply-size-btn" disabled>Apply recommended size</button>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Solana DEX Pool Venue Comparison Table (sorted descending by 24h volume per #88) -->
+    <section class="table-section venue-section" aria-labelledby="venues-heading">
+      <div class="panel-head">
+        <h2 id="venues-heading">Solana DEX liquidity pools ranked by 24h volume</h2>
+        <span class="panel-head__meta" id="venues-meta">Click any pool row to re-run backtest and on-chain vault verification against that venue</span>
+      </div>
+      <div class="table-scroll">
+        <table class="data-table" id="venues-table">
+          <thead>
+            <tr>
+              <th scope="col">Pool pair &amp; venue</th>
+              <th scope="col">Pool address</th>
+              <th scope="col" class="num">Spot price (USD)</th>
+              <th scope="col" class="num">24h volume</th>
+              <th scope="col" class="num">Pool reserve</th>
+              <th scope="col" class="num">24h buys / sells</th>
+              <th scope="col" class="num">Est. fee + impact</th>
+              <th scope="col" class="num">Pool age</th>
+            </tr>
+          </thead>
+          <tbody id="venues-tbody">
+            <tr>
+              <td colspan="8">Loading live Solana DEX pools from CoinGecko Onchain…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Graphite Band: Trade Execution Ledger & Exportable JSON Audit Receipt -->
+    <section class="graphite-band" aria-labelledby="ledger-heading">
+      <div class="panel-head">
+        <div>
+          <h2 id="ledger-heading">Backtest trade log and verifiable on-chain simulation receipt</h2>
+          <p class="panel-head__meta" id="trade-log-meta">Every trade logs entry regime, next-bar open fill, vault slippage bps, pool fee, and Solana gas</p>
+        </div>
+        <div class="graphite-actions">
+          <button class="key key--quiet" type="button" id="copy-json-btn">Copy JSON receipt</button>
+          <button class="key key--quiet" type="button" id="export-csv-btn">Export CSV trades</button>
+          <button class="key" type="button" id="export-json-btn">Download JSON report</button>
+        </div>
+      </div>
+
+      <div class="graphite-split">
+        <div class="table-scroll">
+          <table class="data-table graphite-table" id="trades-table">
+            <thead>
+              <tr>
+                <th scope="col">Entry &amp; exit (UTC)</th>
+                <th scope="col">Regime</th>
+                <th scope="col" class="num">Entry / exit fill</th>
+                <th scope="col" class="num">Friction (bps)</th>
+                <th scope="col" class="num">Net PnL</th>
+              </tr>
+            </thead>
+            <tbody id="trades-tbody">
+              <tr>
+                <td colspan="5">Running initial simulation…</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div>
+          <pre class="graphite-code" id="receipt-json" tabindex="0" aria-label="JSON simulation receipt and Solana vault verification">{
+  "status": "initializing_live_feeds"
+}</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <div class="container app-footer__inner">
+      <p>SolPulse runs 100% client-side in your browser with zero backend, zero custody, and zero committed API keys. Paper trading and historical simulation do not guarantee future returns.</p>
+      <p>Market data and DEX OHLCV <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">powered by CoinGecko API</a> and GeckoTerminal; on-chain accounts verified via Solana Mainnet RPC.</p>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
