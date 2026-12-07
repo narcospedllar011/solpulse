@@ -16,13 +16,13 @@ Naive backtesters assume zero slippage, mid-price fills, and static volatilityâ€
 ## Live Screenshots
 
 ### 1. Regime-Adaptive Backtest & Net-vs-Gross Friction Curve (`JUP`)
-![JUP Regime-Adaptive Backtest](./screenshots/hero_regime_backtest.png)
+![JUP Regime-Adaptive Backtest](https://solpulse-pi.vercel.app/screenshots/hero_regime_backtest.png)
 
 ### 2. Whale Order Slippage Stress & Multi-Venue Solana Pool Ranking (`SOL`, `$50,000` Order)
-![SOL Liquidity & Slippage Stress](./screenshots/sol_slippage_stress.png)
+![SOL Liquidity & Slippage Stress](https://solpulse-pi.vercel.app/screenshots/sol_slippage_stress.png)
 
 ### 3. Live Solana Mainnet Wallet Position Sizer & Exportable JSON Audit Receipt
-![Solana Wallet Position Sizer & Receipt](./screenshots/wallet_sizer_and_receipt.png)
+![Solana Wallet Position Sizer & Receipt](https://solpulse-pi.vercel.app/screenshots/wallet_sizer_and_receipt.png)
 
 ---
 
